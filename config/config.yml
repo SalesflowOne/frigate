@@ -1,0 +1,102 @@
+mqtt:
+  enabled: false
+
+# Global recording defaults (Frigate 0.17). Camera-level settings on dogs1 override/extend these.
+record:
+  enabled: true
+  # Keep DB aligned with disk when preparing for export/cloud archival workflows.
+  sync_recordings: false
+  export:
+    # Default timelapse export settings for manual/API exports (future cloud handoff).
+    timelapse_args: -vf setpts=0.04*PTS -r 30
+
+cameras:
+  dogs1:
+    enabled: true
+    ffmpeg:
+      inputs:
+        # Main stream: full-quality 24/7 recording (direct copy, no re-encode).
+        - path: 
+            rtsp://{FRIGATE_RTSP_USER}:{FRIGATE_RTSP_PASSWORD}@192.168.86.36:554/h264Preview_01_main
+          input_args: preset-rtsp-generic
+          roles:
+            - record
+        # Sub stream: lower bandwidth, stable object detection.
+        - path: 
+            rtsp://{FRIGATE_RTSP_USER}:{FRIGATE_RTSP_PASSWORD}@192.168.86.36:554/h264Preview_01_sub
+          input_args: preset-rtsp-generic
+          roles:
+            - detect
+    detect:
+      enabled: true
+    record:
+      enabled: true
+      # Continuous 24/7 recording retained for 3 days.
+      continuous:
+        days: 3
+      motion:
+        days: 0
+      # Equivalent to record.events.retain.default: 30, mode: all.
+      alerts:
+        retain:
+          days: 30
+          mode: all
+      detections:
+        retain:
+          days: 30
+          mode: all
+    snapshots:
+      enabled: true
+      retain:
+        default: 30
+        mode: all
+    objects:
+      track:
+        - person
+        - dog
+        - cat
+    # Placeholder zones — adjust coordinates in Frigate UI (Settings → dogs1 → Zones)
+    # or edit coordinates below. Values are normalized 0.0–1.0 (x,y pairs, polygon).
+    # Layout assumption: camera looks across yard; gate left, fence along top/back,
+    # dog house bottom-right, open play area center.
+    zones:
+      gate_zone:
+        coordinates:
+          - "0.00,0.45"
+          - "0.30,0.45"
+          - "0.30,0.999"
+          - "0.00,0.999"
+        loitering_time: 0
+        objects:
+          - person
+          - dog
+      fence_zone:
+        coordinates:
+          - "0.00,0.00"
+          - "0.999,0.00"
+          - "0.999,0.30"
+          - "0.00,0.30"
+        loitering_time: 0
+        objects:
+          - dog
+          - person
+      dog_house_zone:
+        coordinates:
+          - "0.70,0.50"
+          - "0.999,0.50"
+          - "0.999,0.999"
+          - "0.70,0.999"
+        loitering_time: 0
+        objects:
+          - dog
+      play_zone:
+        coordinates:
+          - "0.20,0.20"
+          - "0.80,0.20"
+          - "0.80,0.80"
+          - "0.20,0.80"
+        loitering_time: 0
+        objects:
+          - dog
+          - person
+version: 0.17-0

@@ -1,0 +1,309 @@
+# White Wolf Event Engine — behavioral and operational rule thresholds (V3)
+# Edit these values to tune detection without changing Python code.
+# Zone names must match Frigate zones in config/config.yml (dogs1.zones).
+
+camera: dogs1
+
+clustering:
+  gap_seconds: 20
+  missing_end_time_seconds: 8
+
+motion:
+  moderate_threshold: 200
+  high_threshold: 500
+  distress_threshold: 800
+
+# Legacy priority sort order (superseded by scoring.priority for new events).
+priorities:
+  human_entered_area: 80
+  human_dog_interaction: 85
+  rough_play_possible_fight: 75
+  possible_distress: 90
+  barking_or_noise_event: inactive
+  gate_activity: 70
+  human_interaction: 60
+  pack_play: 40
+  rapid_movement: 55
+  zoomies: 50
+  pack_gathering: 48
+  dog_isolation: 65
+  night_activity: 72
+  human_arrival_response: 78
+  fence_investigation: 50
+  dog_house_activity: 45
+  lone_wolf_possible_concern: 85
+  general_pack_activity: 20
+
+# Frigate zone name aliases — primary V3 names first.
+zones:
+  fence:
+    - fence_zone
+    - fence
+    - perimeter
+    - back_fence
+  dog_house:
+    - dog_house_zone
+    - dog_house
+    - doghouse
+    - shelter
+  gate:
+    - gate_zone
+    - gate
+    - front_gate
+    - driveway_gate
+  play:
+    - play_zone
+    - play
+    - yard
+    - open_yard
+
+# V3 scoring profiles (1–100). Engine clamps and may apply small confidence/zone boosts.
+scoring:
+  human_entered_area:
+    priority: 82
+    concern: 55
+    content: 40
+    requires_review: false
+    alert_candidate: true
+  human_dog_interaction:
+    priority: 88
+    concern: 58
+    content: 72
+    requires_review: false
+    alert_candidate: true
+  pack_play:
+    priority: 55
+    concern: 25
+    content: 88
+    requires_review: false
+    alert_candidate: false
+  rapid_movement:
+    priority: 55
+    concern: 20
+    content: 80
+    requires_review: false
+    alert_candidate: false
+  rough_play_possible_fight:
+    priority: 85
+    concern: 85
+    content: 55
+    requires_review: true
+    alert_candidate: true
+  possible_distress:
+    priority: 95
+    concern: 92
+    content: 45
+    requires_review: true
+    alert_candidate: true
+  fence_investigation:
+    priority: 68
+    concern: 52
+    content: 62
+    requires_review: false
+    alert_candidate: false
+  dog_house_activity:
+    priority: 50
+    concern: 38
+    content: 58
+    requires_review: false
+    alert_candidate: false
+  gate_activity:
+    priority: 82
+    concern: 78
+    content: 50
+    requires_review: false
+    alert_candidate: true
+  general_pack_activity:
+    priority: 35
+    concern: 20
+    content: 45
+    requires_review: false
+    alert_candidate: false
+  human_interaction:
+    priority: 75
+    concern: 50
+    content: 65
+    requires_review: false
+    alert_candidate: false
+  lone_wolf_possible_concern:
+    priority: 80
+    concern: 70
+    content: 35
+    requires_review: true
+    alert_candidate: true
+  zoomies:
+    priority: 50
+    concern: 15
+    content: 92
+    novelty: 55
+    requires_review: false
+    alert_candidate: false
+  pack_gathering:
+    priority: 48
+    concern: 20
+    content: 75
+    novelty: 45
+    requires_review: false
+    alert_candidate: false
+  dog_isolation:
+    priority: 65
+    concern: 55
+    content: 40
+    novelty: 40
+    requires_review: false
+    alert_candidate: true
+  night_activity:
+    priority: 72
+    concern: 60
+    content: 35
+    novelty: 50
+    requires_review: false
+    alert_candidate: true
+  human_arrival_response:
+    priority: 78
+    concern: 45
+    content: 70
+    novelty: 50
+    requires_review: false
+    alert_candidate: true
+
+rules:
+  human_entered_area:
+    min_duration_seconds: 1
+    concern_level: info
+    requires_review: false
+    alert_candidate: true
+
+  human_dog_interaction:
+    min_overlap_seconds: 1
+    concern_level: info
+    requires_review: false
+    alert_candidate: true
+
+  rough_play_possible_fight:
+    min_dogs: 2
+    max_dogs: 2
+    min_duration_seconds: 10
+    require_motion: high
+    min_dog_events_per_minute: 6
+    concern_level: moderate
+    requires_review: true
+    alert_candidate: true
+
+  possible_distress:
+    min_dogs: 2
+    max_dogs: 2
+    min_duration_seconds: 15
+    require_distress_motion: true
+    min_dog_events_per_minute: 8
+    concern_level: high
+    requires_review: true
+    alert_candidate: true
+
+  barking_or_noise_event:
+    enabled: false
+    min_duration_seconds: 5
+    concern_level: info
+    requires_review: false
+    alert_candidate: false
+
+  gate_activity:
+    min_duration_seconds: 5
+    require_zones: true
+    concern_level: info
+    requires_review: false
+    alert_candidate: true
+
+  pack_play:
+    min_dogs: 3
+    min_duration_seconds: 30
+    require_motion: moderate
+    prefer_play_zone: true
+    concern_level: info
+    requires_review: false
+    alert_candidate: false
+
+  fence_investigation:
+    min_dogs: 2
+    min_duration_seconds: 45
+    require_zones: true
+    concern_level: info
+    requires_review: false
+    alert_candidate: false
+
+  dog_house_activity:
+    min_duration_seconds: 30
+    require_zones: true
+    concern_level: info
+    requires_review: false
+    alert_candidate: false
+
+  human_interaction:
+    min_overlap_seconds: 1
+    concern_level: info
+    requires_review: false
+    alert_candidate: false
+
+  lone_wolf_possible_concern:
+    max_dogs: 1
+    min_duration_seconds: 600
+    concern_level: moderate
+    requires_review: true
+    alert_candidate: true
+
+  general_pack_activity:
+    min_dogs: 1
+    min_duration_seconds: 5
+    concern_level: info
+    requires_review: false
+    alert_candidate: false
+
+  rapid_movement:
+    enabled: true
+    min_dogs: 1
+    min_duration_seconds: 5
+    max_duration_seconds: 90
+    min_motion_score: moderate
+    min_dog_events_per_minute: 5
+    extreme_dog_events_per_minute: 10
+    min_path_displacement: 1.0
+    concern_level: info
+    requires_review: false
+    alert_candidate: false
+
+  zoomies:
+    enabled: true
+    max_duration_seconds: 45
+    concern_level: info
+    requires_review: false
+    alert_candidate: false
+
+  pack_gathering:
+    enabled: true
+    min_dogs: 3
+    min_duration_seconds: 15
+    concern_level: info
+    requires_review: false
+    alert_candidate: false
+
+  dog_isolation:
+    enabled: true
+    min_duration_seconds: 180
+    concern_level: moderate
+    requires_review: false
+    alert_candidate: true
+
+  night_activity:
+    enabled: true
+    min_duration_seconds: 10
+    concern_level: moderate
+    requires_review: false
+    alert_candidate: true
+
+  human_arrival_response:
+    enabled: true
+    min_dogs: 2
+    min_duration_seconds: 5
+    concern_level: info
+    requires_review: false
+    alert_candidate: true

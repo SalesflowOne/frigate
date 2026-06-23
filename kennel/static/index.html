@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>White Wolf Kennel Intelligence</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="header">
+    <div>
+      <h1>White Wolf Kennel Intelligence</h1>
+      <p class="subtitle">AI-powered behavioral intelligence for White Wolf Shepherds</p>
+    </div>
+    <div class="header-actions">
+      <input type="date" id="report-date" />
+      <button id="refresh-btn" type="button">Refresh</button>
+      <span id="health-badge" class="badge">Checking…</span>
+    </div>
+  </header>
+
+  <nav class="tabs">
+    <button class="tab active" data-tab="today">Today</button>
+    <button class="tab" data-tab="timeline">Timeline</button>
+    <button class="tab" data-tab="content">Content</button>
+    <button class="tab" data-tab="operations">Operations</button>
+  </nav>
+
+  <main id="today" class="panel active">
+    <section class="cards" id="summary-cards"></section>
+    <section class="grid-two">
+      <div>
+        <h2>Top Priority</h2>
+        <ul id="top-priority" class="event-list"></ul>
+      </div>
+      <div>
+        <h2>Top Content</h2>
+        <ul id="top-content" class="event-list"></ul>
+      </div>
+    </section>
+    <section>
+      <h2>Zone Activity</h2>
+      <ul id="zone-summary" class="zone-list"></ul>
+    </section>
+  </main>
+
+  <main id="timeline" class="panel">
+    <div class="filters">
+      <select id="type-filter">
+        <option value="">All event types</option>
+      </select>
+    </div>
+    <ul id="timeline-list" class="event-list timeline"></ul>
+  </main>
+
+  <main id="content" class="panel">
+    <h2>Top 10 Content Candidates</h2>
+    <div id="content-grid" class="content-grid"></div>
+  </main>
+
+  <main id="operations" class="panel">
+    <section>
+      <h2>Review Queue</h2>
+      <ul id="review-list" class="event-list"></ul>
+    </section>
+    <section>
+      <h2>Alerts & Concerns</h2>
+      <ul id="concern-list" class="event-list"></ul>
+    </section>
+  </main>
+
+  <div id="modal" class="modal hidden">
+    <div class="modal-content">
+      <button class="modal-close" type="button" id="modal-close">×</button>
+      <h3 id="modal-title"></h3>
+      <p id="modal-summary"></p>
+      <p id="modal-scores" class="scores"></p>
+      <div id="modal-media"></div>
+      <div class="modal-actions">
+        <button type="button" data-action="acknowledge">Acknowledge</button>
+        <button type="button" data-action="dismiss">Dismiss</button>
+        <button type="button" data-action="promote">Promote to Content</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
