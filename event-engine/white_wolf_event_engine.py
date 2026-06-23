@@ -885,19 +885,31 @@ def classify_operational_events(
     if rule_is_active(rules, "gate_activity"):
         gate_rule = rule_defs["gate_activity"]
         gate_zones = rules["zones"].get("gate", [])
+        person_min = float(gate_rule.get("min_duration_person_seconds", gate_rule["min_duration_seconds"]))
+        dog_min = float(gate_rule.get("min_duration_dog_only_seconds", 60))
+        has_person = cluster.max_concurrent_persons >= 1
+        duration_ok = duration >= (person_min if has_person else dog_min)
+        motion_ok = True
+        if not has_person:
+            motion_ok = motion_requirement_met(
+                str(gate_rule.get("require_motion_dog_only", "moderate")),
+                cluster.motion_sum,
+                rules,
+            )
         if (
             zones_match(cluster.zones, gate_zones)
-            and duration >= float(gate_rule["min_duration_seconds"])
-            and (cluster.max_concurrent_persons >= 1 or cluster.max_concurrent_dogs >= 1)
+            and duration_ok
+            and motion_ok
+            and (has_person or cluster.max_concurrent_dogs >= 1)
         ):
             events.append(
                 make_event(
                     cluster,
                     rules,
                     "gate_activity",
-                    0.8,
+                    0.8 if has_person else 0.65,
                     (
-                        f"Gate activity candidate: person or dog near gate zone for "
+                        f"Gate activity: {'person' if has_person else 'dog(s)'} near gate zone for "
                         f"{duration:.0f}s on {cluster.camera}."
                     ),
                     meta,
@@ -1222,7 +1234,27 @@ def classify_cluster(
         classify_intelligence_events(cluster, rules, rapid_signal, existing_types)
     )
 
-    return operational
+    return dedupe_cluster_events(operational)
+
+
+def dedupe_cluster_events(events: list[BehavioralEvent]) -> list[BehavioralEvent]:
+    types = {event.event_type for event in events}
+    strong_content = types.intersection(
+        {"pack_play", "rapid_movement", "zoomies", "pack_gathering", "fence_investigation", "dog_house_activity"}
+    )
+    result: list[BehavioralEvent] = []
+    for event in events:
+        if event.event_type == "general_pack_activity" and strong_content:
+            continue
+        if event.event_type == "gate_activity" and (
+            "human_entered_area" in types or "human_arrival_response" in types
+        ):
+            if event.metadata.get("max_concurrent_persons", 0) < 1:
+                continue
+        if event.event_type == "night_activity" and "pack_play" in types:
+            continue
+        result.append(event)
+    return result
 
 
 def behavioral_event_id(event: BehavioralEvent) -> str:
@@ -1309,6 +1341,15 @@ def run_engine(process_date: date, camera: str, rules_path: Path) -> dict[str, A
         migrate_events_db(events_conn)
         replace_events_for_day(events_conn, camera, start_ts, end_ts)
         inserted = store_events(events_conn, behavioral_events)
+        from kennel.database import save_daily_baseline
+
+        save_daily_baseline(process_date, [
+            {
+                "event_type": e.event_type,
+                "id": behavioral_event_id(e),
+            }
+            for e in behavioral_events
+        ])
     finally:
         events_conn.close()
 

@@ -208,7 +208,10 @@ rules:
     alert_candidate: false
 
   gate_activity:
-    min_duration_seconds: 5
+    min_duration_seconds: 15
+    min_duration_person_seconds: 5
+    min_duration_dog_only_seconds: 60
+    require_motion_dog_only: moderate
     require_zones: true
     concern_level: info
     requires_review: false

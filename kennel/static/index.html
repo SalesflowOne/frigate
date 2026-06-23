@@ -13,6 +13,8 @@
       <p class="subtitle">AI-powered behavioral intelligence for White Wolf Shepherds</p>
     </div>
     <div class="header-actions">
+      <a id="frigate-link" class="link-btn hidden" href="#" target="_blank" rel="noopener">Frigate ↗</a>
+      <a id="live-link" class="link-btn hidden" href="#" target="_blank" rel="noopener">Live camera ↗</a>
       <input type="date" id="report-date" />
       <button id="refresh-btn" type="button">Refresh</button>
       <span id="health-badge" class="badge">Checking…</span>
@@ -56,6 +58,16 @@
   <main id="content" class="panel">
     <h2>Top 10 Content Candidates</h2>
     <div id="content-grid" class="content-grid"></div>
+    <section class="grid-two" style="margin-top:1.5rem">
+      <div>
+        <h2>Content Library</h2>
+        <ul id="library-list" class="event-list"></ul>
+      </div>
+      <div>
+        <h2>Highlight Exports</h2>
+        <ul id="exports-list" class="event-list"></ul>
+      </div>
+    </section>
   </main>
 
   <main id="operations" class="panel">

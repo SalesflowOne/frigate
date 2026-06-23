@@ -46,6 +46,22 @@ def migrate(conn: sqlite3.Connection) -> None:
         );
         CREATE INDEX IF NOT EXISTS idx_review_actions_event
             ON review_actions(event_id);
+        CREATE TABLE IF NOT EXISTS clip_analysis (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            event_id TEXT NOT NULL UNIQUE,
+            model TEXT NOT NULL,
+            caption TEXT NOT NULL,
+            tags_json TEXT NOT NULL,
+            story_seed TEXT NOT NULL,
+            content_score_boost INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS daily_baselines (
+            report_date TEXT PRIMARY KEY,
+            total_events INTEGER NOT NULL,
+            event_counts_json TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
         """
     )
     existing = {row[1] for row in conn.execute("PRAGMA table_info(behavioral_events)").fetchall()}
@@ -107,9 +123,181 @@ def get_events(
         rows = conn.execute(query, params).fetchall()
         events = [row_to_event(row) for row in rows]
         reviews = latest_reviews(conn, [event["id"] for event in events])
+        analyses = latest_analyses(conn, [event["id"] for event in events])
         for event in events:
             event["review_status"] = reviews.get(event["id"])
+            if event["id"] in analyses:
+                event["ai_analysis"] = analyses[event["id"]]
         return events
+    finally:
+        conn.close()
+
+
+def latest_analyses(conn: sqlite3.Connection, event_ids: list[str]) -> dict[str, dict[str, Any]]:
+    if not event_ids:
+        return {}
+    placeholders = ",".join("?" for _ in event_ids)
+    rows = conn.execute(
+        f"""
+        SELECT event_id, model, caption, tags_json, story_seed, content_score_boost
+        FROM clip_analysis WHERE event_id IN ({placeholders})
+        """,
+        event_ids,
+    ).fetchall()
+    result: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        result[row["event_id"]] = {
+            "model": row["model"],
+            "caption": row["caption"],
+            "tags": json.loads(row["tags_json"] or "[]"),
+            "story_seed": row["story_seed"],
+            "content_score_boost": row["content_score_boost"],
+        }
+    return result
+
+
+def save_clip_analysis(
+    event_id: str,
+    model: str,
+    caption: str,
+    tags: list[str],
+    story_seed: str,
+    content_score_boost: int = 0,
+) -> None:
+    conn = connect()
+    try:
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO clip_analysis (
+                event_id, model, caption, tags_json, story_seed, content_score_boost, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                event_id,
+                model,
+                caption,
+                json.dumps(tags),
+                story_seed,
+                content_score_boost,
+                datetime.now().astimezone().isoformat(),
+            ),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def get_clip_analyses(report_date: date) -> list[dict[str, Any]]:
+    start_ts, end_ts = local_day_bounds(report_date)
+    conn = connect()
+    try:
+        rows = conn.execute(
+            """
+            SELECT ca.* FROM clip_analysis ca
+            JOIN behavioral_events be ON be.id = ca.event_id
+            WHERE be.start_time >= ? AND be.start_time <= ?
+            ORDER BY ca.content_score_boost DESC
+            """,
+            (start_ts, end_ts),
+        ).fetchall()
+        return [
+            {
+                "event_id": row["event_id"],
+                "caption": row["caption"],
+                "tags": json.loads(row["tags_json"] or "[]"),
+                "story_seed": row["story_seed"],
+                "content_score_boost": row["content_score_boost"],
+            }
+            for row in rows
+        ]
+    finally:
+        conn.close()
+
+
+def save_daily_baseline(report_date: date, events: list[dict[str, Any]]) -> None:
+    by_type: dict[str, int] = {}
+    for event in events:
+        by_type[event["event_type"]] = by_type.get(event["event_type"], 0) + 1
+    conn = connect()
+    try:
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO daily_baselines (report_date, total_events, event_counts_json, created_at)
+            VALUES (?, ?, ?, ?)
+            """,
+            (
+                report_date.isoformat(),
+                len(events),
+                json.dumps(by_type),
+                datetime.now().astimezone().isoformat(),
+            ),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def get_trends(report_date: date, days: int = 7) -> dict[str, Any]:
+    conn = connect()
+    try:
+        rows = conn.execute(
+            """
+            SELECT report_date, total_events, event_counts_json
+            FROM daily_baselines
+            WHERE report_date <= ?
+            ORDER BY report_date DESC
+            LIMIT ?
+            """,
+            (report_date.isoformat(), days),
+        ).fetchall()
+    finally:
+        conn.close()
+
+    if not rows:
+        return {"days": 0, "avg_events": 0, "type_averages": {}}
+
+    totals = [row["total_events"] for row in rows]
+    type_totals: dict[str, list[int]] = {}
+    for row in rows:
+        counts = json.loads(row["event_counts_json"] or "{}")
+        for key, value in counts.items():
+            type_totals.setdefault(key, []).append(value)
+
+    return {
+        "days": len(rows),
+        "avg_events": round(sum(totals) / len(totals), 1),
+        "type_averages": {
+            key: round(sum(values) / len(values), 1) for key, values in type_totals.items()
+        },
+    }
+
+
+def get_content_library(limit: int = 100) -> list[dict[str, Any]]:
+    conn = connect()
+    try:
+        rows = conn.execute(
+            """
+            SELECT be.*, ca.caption, ca.story_seed, ca.tags_json, ca.content_score_boost
+            FROM behavioral_events be
+            LEFT JOIN clip_analysis ca ON ca.event_id = be.id
+            WHERE be.content_score >= 50
+            ORDER BY (be.content_score + COALESCE(ca.content_score_boost, 0)) DESC, be.start_time DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+        items = []
+        for row in rows:
+            event = row_to_event(row)
+            if row["caption"]:
+                event["ai_analysis"] = {
+                    "caption": row["caption"],
+                    "story_seed": row["story_seed"],
+                    "tags": json.loads(row["tags_json"] or "[]"),
+                    "content_score_boost": row["content_score_boost"],
+                }
+            items.append(event)
+        return items
     finally:
         conn.close()
 

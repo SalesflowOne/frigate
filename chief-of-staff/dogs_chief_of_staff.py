@@ -65,14 +65,13 @@ class ReportContext:
 
 
 def analyze_clip_with_ai(file_path: Path) -> dict:
-    """Placeholder for future Gemini vision analysis.
+    """Delegate to content-engine/gemini_analyzer.py for batch analysis.
 
-    V1 does not call any paid APIs. When enabled in a later version, this
-    function will send event clips to Gemini and return structured insights.
+    Single-clip calls are not used in the nightly pipeline; run:
+    `py content-engine/gemini_analyzer.py --date YYYY-MM-DD`
     """
     raise NotImplementedError(
-        "AI clip analysis is not enabled in V1. Set GEMINI_API_KEY and "
-        "implement this function in a future release."
+        "Use content-engine/gemini_analyzer.py for Gemini analysis (requires GEMINI_API_KEY)."
     )
 
 
@@ -764,15 +763,72 @@ def build_source_files_reviewed(ctx: ReportContext, items: list[MediaItem]) -> s
 
 def build_recommendations(ctx: ReportContext, items: list[MediaItem]) -> str:
     lines = [
-        "- Run the event engine before each daily report: `py event-engine\\white_wolf_event_engine.py`",
+        "- Run the nightly pipeline: `py scripts\\nightly_pipeline.py`",
         "- Review **Events needing review** before assuming fights, distress, or barking occurred.",
+        "- Open the kennel dashboard: `py run_kennel_dashboard.py` → http://127.0.0.1:8787",
     ]
     if events_by_type(ctx, {"human_entered_area", "human_dog_interaction"}):
         lines.append("- Human activity was detected — confirm whether expected visitors or staff were on site.")
     if events_by_type(ctx, CONCERN_EVENT_TYPES):
-        lines.append("- Open Frigate clips for concern candidates; V2 can add Gemini vision summaries.")
+        lines.append("- Open Frigate clips for concern candidates; Gemini captions appear when GEMINI_API_KEY is set.")
     if not ctx.behavioral_events and ctx.db_events:
         lines.append("- Detections exist but no inferred events — review `event-engine\\rules.yml` thresholds.")
+    return "\n".join(lines)
+
+
+def build_ai_insights(ctx: ReportContext) -> str:
+    try:
+        sys.path.insert(0, str(PROJECT_ROOT))
+        from kennel.database import get_clip_analyses, get_trends
+
+        analyses = get_clip_analyses(ctx.report_date)
+        trends = get_trends(ctx.report_date)
+    except Exception as exc:
+        return f"- AI insights unavailable: {exc}"
+
+    lines: list[str] = []
+    if trends.get("days", 0) > 1:
+        lines.append(
+            f"- **7-day baseline:** avg {trends['avg_events']} events/day "
+            f"({trends['days']} days recorded)."
+        )
+        today_count = len(ctx.behavioral_events)
+        avg = trends["avg_events"]
+        if avg and today_count > avg * 1.5:
+            lines.append(f"- Today ({today_count} events) is above the recent average — extra activity day.")
+        elif avg and today_count < avg * 0.5:
+            lines.append(f"- Today ({today_count} events) is quieter than usual.")
+
+    if not analyses:
+        lines.append("- No Gemini clip captions for this date (set `GEMINI_API_KEY` and run nightly pipeline).")
+        return "\n".join(lines)
+
+    lines.append(f"- **{len(analyses)} AI-analyzed clip(s)** from top content candidates:")
+    for row in analyses[:8]:
+        event = next((e for e in ctx.behavioral_events if e["id"] == row["event_id"]), None)
+        label = event["event_type"] if event else row["event_id"]
+        tags = ", ".join(row.get("tags") or [])
+        lines.append(f"  - `{label}` — _{row['caption']}_")
+        if row.get("story_seed"):
+            lines.append(f"    Story seed: {row['story_seed']}")
+        if tags:
+            lines.append(f"    Tags: {tags}")
+    return "\n".join(lines)
+
+
+def build_highlight_exports(ctx: ReportContext) -> str:
+    export_dir = STORAGE_ROOT / "exports" / ctx.report_date.isoformat()
+    if not export_dir.exists():
+        return "- No highlight exports for this date (run `py content-engine\\export_highlights.py`)."
+
+    files = sorted(export_dir.iterdir())
+    if not files:
+        return "- Export directory exists but is empty."
+
+    lines = [f"- Export folder: `{export_dir.relative_to(PROJECT_ROOT)}`"]
+    for path in files:
+        if path.is_file():
+            lines.append(f"  - `{path.name}` ({format_bytes(path.stat().st_size)})")
     return "\n".join(lines)
 
 
@@ -833,6 +889,14 @@ _Date: {ctx.report_date.isoformat()}_
 ## Content opportunities
 
 {build_content_opportunities(ctx, items)}
+
+## AI insights
+
+{build_ai_insights(ctx)}
+
+## Highlight exports
+
+{build_highlight_exports(ctx)}
 
 ## Most active periods
 

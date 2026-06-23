@@ -1,4 +1,4 @@
-const state = { events: [], selectedEvent: null };
+const state = { events: [], selectedEvent: null, links: {} };
 
 function todayIso() {
   return new Date().toISOString().slice(0, 10);
@@ -13,7 +13,9 @@ function formatTime(ts) {
 function labelType(t) { return t.replace(/_/g, " "); }
 
 function scoreLine(e) {
-  return `<span class="scores"><span class="score-p">P:${e.priority_score || 0}</span><span class="score-c">C:${e.concern_score || 0}</span><span class="score-ct">Ct:${e.content_score || 0}</span><span>Nv:${e.novelty_score || 0}</span></span>`;
+  const boost = e.ai_analysis?.content_score_boost || 0;
+  const ct = (e.content_score || 0) + boost;
+  return `<span class="scores"><span class="score-p">P:${e.priority_score || 0}</span><span class="score-c">C:${e.concern_score || 0}</span><span class="score-ct">Ct:${ct}</span><span>Nv:${e.novelty_score || 0}</span></span>`;
 }
 
 function mediaUrl(file) {
@@ -22,13 +24,18 @@ function mediaUrl(file) {
   return `/api/media?path=${encodeURIComponent(rel)}`;
 }
 
+function aiCaption(e) {
+  if (!e.ai_analysis?.caption) return "";
+  return `<div class="ai-caption">${e.ai_analysis.caption}</div>`;
+}
+
 function renderEventItem(e) {
-  const thumb = e.source_files?.find(f => f.match(/\.(jpg|jpeg|png)$/i));
   const review = e.review_status ? ` · ${e.review_status}` : "";
   return `<li data-id="${e.id}">
     <div class="event-type">${labelType(e.event_type)}${review}</div>
     <div class="event-time">${formatTime(e.start_time)} – ${formatTime(e.end_time)}</div>
     <div>${e.summary}</div>
+    ${aiCaption(e)}
     ${scoreLine(e)}
   </li>`;
 }
@@ -47,20 +54,30 @@ async function loadHealth() {
     const data = await fetch("/api/health").then(r => r.json());
     badge.textContent = data.ok ? "Frigate OK" : "Frigate Issue";
     badge.className = "badge " + (data.ok ? "ok" : "bad");
+    if (data.frigate_ui) {
+      qs("frigate-link").href = data.frigate_ui + "/dogs1";
+      qs("frigate-link").classList.remove("hidden");
+    }
   } catch {
     badge.textContent = "Health unavailable";
     badge.className = "badge bad";
   }
 }
 
+async function loadLinks() {
+  state.links = await fetch("/api/links").then(r => r.json());
+}
+
 async function loadToday() {
   const data = await api("/api/today");
   const s = data.summary;
+  const trends = s.trends || {};
   qs("summary-cards").innerHTML = [
     ["Events", s.total_events],
     ["Review pending", s.review_pending_count],
     ["Alerts", s.alert_count],
     ["Event types", Object.keys(s.by_type).length],
+    ["7d avg events", trends.avg_events ?? "—"],
   ].map(([label, value]) => `<div class="card"><div class="value">${value}</div><div class="label">${label}</div></div>`).join("");
 
   qs("top-priority").innerHTML = (s.top_priority || []).map(renderEventItem).join("") || "<li>No events</li>";
@@ -68,6 +85,11 @@ async function loadToday() {
   qs("zone-summary").innerHTML = Object.entries(s.zone_counts || {})
     .sort((a, b) => b[1] - a[1])
     .map(([zone, count]) => `<li>${zone}: ${count}</li>`).join("") || "<li>No zone-tagged events</li>";
+
+  if (data.frigate_live) {
+    qs("live-link").href = data.frigate_live;
+    qs("live-link").classList.remove("hidden");
+  }
 }
 
 async function loadTimeline() {
@@ -88,10 +110,17 @@ function renderTimeline() {
 }
 
 async function loadContent() {
-  const data = await api("/api/content/top10");
-  qs("content-grid").innerHTML = (data.clips || []).map((e, i) => {
-    const img = e.source_files?.find(f => f.match(/\.(jpg|jpeg|png)$/i));
+  const [top10, library, exportsData] = await Promise.all([
+    api("/api/content/top10"),
+    fetch("/api/content/library?limit=20").then(r => r.json()),
+    api("/api/exports"),
+  ]);
+
+  qs("content-grid").innerHTML = (top10.clips || []).map((e, i) => {
+    const img = e.media?.snapshot || e.source_files?.find(f => f.match(/\.(jpg|jpeg|png)$/i));
     const src = img ? mediaUrl(img) : "";
+    const caption = e.ai_analysis?.caption ? `<p class="ai-caption">${e.ai_analysis.caption}</p>` : "";
+    const story = e.ai_analysis?.story_seed ? `<p class="story-seed">${e.ai_analysis.story_seed}</p>` : "";
     return `<article class="content-card" data-id="${e.id}">
       ${src ? `<img src="${src}" alt="" />` : `<div style="height:160px;background:#111"></div>`}
       <div class="body">
@@ -99,9 +128,17 @@ async function loadContent() {
         <div class="event-type">${labelType(e.event_type)}</div>
         <div class="event-time">${formatTime(e.start_time)}</div>
         <div>${e.summary}</div>
+        ${caption}${story}
       </div>
     </article>`;
   }).join("") || "<p>No content candidates</p>";
+
+  qs("library-list").innerHTML = (library.items || []).slice(0, 12).map(renderEventItem).join("")
+    || "<li>No library items yet</li>";
+
+  qs("exports-list").innerHTML = (exportsData.files || []).map(f =>
+    `<li><a href="/api/media?path=${encodeURIComponent(f.path.replace(/^storage[\\/]/, ""))}" target="_blank">${f.name}</a> (${Math.round(f.size_bytes / 1024)} KB)</li>`
+  ).join("") || "<li>No exports for this date</li>";
 }
 
 async function loadOperations() {
@@ -113,19 +150,36 @@ async function loadOperations() {
 }
 
 function openModal(eventId) {
-  const e = state.events.find(x => x.id === eventId) || findEventInDomLists(eventId);
+  const e = state.events.find(x => x.id === eventId);
   if (!e) return;
   state.selectedEvent = e;
   qs("modal-title").textContent = labelType(e.event_type);
   qs("modal-summary").textContent = e.summary;
   qs("modal-scores").innerHTML = scoreLine(e);
-  const img = e.source_files?.find(f => f.match(/\.(jpg|jpeg|png)$/i));
-  qs("modal-media").innerHTML = img ? `<img src="${mediaUrl(img)}" alt="snapshot" />` : "<p>No snapshot linked</p>";
-  qs("modal").classList.remove("hidden");
-}
 
-function findEventInDomLists(eventId) {
-  return null;
+  let mediaHtml = "";
+  const img = e.media?.snapshot || e.source_files?.find(f => f.match(/\.(jpg|jpeg|png)$/i));
+  const clip = e.media?.clip || e.source_files?.find(f => f.match(/\.(mp4|mkv)$/i));
+  const rec = e.media?.recording;
+
+  if (img) mediaHtml += `<img src="${mediaUrl(img)}" alt="snapshot" />`;
+  if (clip) mediaHtml += `<video controls src="${mediaUrl(clip)}" style="max-width:100%;margin-top:0.5rem"></video>`;
+  if (rec?.path) {
+    mediaHtml += `<p class="muted">Recording segment @ +${rec.offset_seconds}s</p>`;
+    mediaHtml += `<video controls src="${mediaUrl(rec.path)}#t=${rec.offset_seconds}" style="max-width:100%"></video>`;
+  }
+  if (e.ai_analysis) {
+    mediaHtml += `<div class="ai-block"><strong>AI caption</strong><p>${e.ai_analysis.caption || ""}</p>`;
+    if (e.ai_analysis.story_seed) mediaHtml += `<p><em>${e.ai_analysis.story_seed}</em></p>`;
+    if (e.ai_analysis.tags?.length) mediaHtml += `<p class="tags">${e.ai_analysis.tags.join(" · ")}</p>`;
+    mediaHtml += `</div>`;
+  }
+  const live = e.media?.frigate_live_url || state.links.frigate_live;
+  if (live) {
+    mediaHtml += `<p><a href="${live}" target="_blank" rel="noopener">Open live Frigate view ↗</a></p>`;
+  }
+  qs("modal-media").innerHTML = mediaHtml || "<p>No media linked</p>";
+  qs("modal").classList.remove("hidden");
 }
 
 async function submitReview(action) {
@@ -159,7 +213,7 @@ function setupTabs() {
 function setupClicks() {
   document.body.addEventListener("click", (ev) => {
     const li = ev.target.closest("[data-id]");
-    if (li && li.dataset.id) openModal(li.dataset.id);
+    if (li && li.dataset.id && !ev.target.closest("a")) openModal(li.dataset.id);
   });
   qs("modal-close").addEventListener("click", () => qs("modal").classList.add("hidden"));
   document.querySelectorAll(".modal-actions button").forEach(btn => {
@@ -174,6 +228,7 @@ async function init() {
   qs("report-date").value = todayIso();
   setupTabs();
   setupClicks();
+  await loadLinks();
   await loadHealth();
   await refreshAll();
 }

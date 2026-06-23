@@ -162,3 +162,23 @@ button:hover { border-color: var(--accent); }
 .modal img { max-width: 100%; border-radius: 8px; margin-top: 0.75rem; }
 
 .filters { margin-bottom: 1rem; }
+
+.link-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.45rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--accent);
+  text-decoration: none;
+  font-size: 0.9rem;
+}
+.link-btn.hidden { display: none; }
+.link-btn:hover { border-color: var(--accent); background: var(--surface2); }
+
+.ai-caption { color: var(--content); font-size: 0.9rem; margin-top: 0.35rem; font-style: italic; }
+.story-seed { color: var(--muted); font-size: 0.85rem; margin-top: 0.35rem; }
+.ai-block { margin-top: 0.75rem; padding: 0.75rem; background: var(--surface2); border-radius: 8px; }
+.ai-block .tags { color: var(--accent); font-size: 0.85rem; }
+.muted { color: var(--muted); font-size: 0.85rem; }
+#exports-list a { color: var(--accent); }

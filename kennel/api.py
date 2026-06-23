@@ -13,17 +13,26 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from kennel.database import add_review_action, get_events, summarize_day
+from kennel.database import (
+    add_review_action,
+    get_clip_analyses,
+    get_content_library,
+    get_events,
+    get_trends,
+    summarize_day,
+)
+from kennel.media import enrich_event_media, find_recording_segment
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 STORAGE_ROOT = PROJECT_ROOT / "storage"
+EXPORTS_DIR = STORAGE_ROOT / "exports"
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+FRIGATE_UI = "https://127.0.0.1:8971"
 
-app = FastAPI(title="White Wolf Kennel Intelligence", version="1.0.0")
+app = FastAPI(title="White Wolf Kennel Intelligence", version="2.0.0")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://127.0.0.1:*", "http://localhost:*"],
-    allow_origin_regex=r"https?://(127\.0\.0\.1|localhost)(:\d+)?",
+    allow_origins=["*"],
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -50,6 +59,10 @@ def safe_media_path(relative: str) -> Path:
     return candidate
 
 
+def with_media(events: list[dict]) -> list[dict]:
+    return [enrich_event_media(event) for event in events]
+
+
 @app.get("/api/health")
 def health() -> dict:
     script = PROJECT_ROOT / "check_frigate_health.py"
@@ -64,6 +77,16 @@ def health() -> dict:
         "ok": result.returncode == 0,
         "output": result.stdout.strip(),
         "error": result.stderr.strip(),
+        "frigate_ui": FRIGATE_UI,
+    }
+
+
+@app.get("/api/links")
+def links(camera: str = Query("dogs1")) -> dict:
+    return {
+        "frigate_live": f"{FRIGATE_UI}/{camera}",
+        "frigate_review": f"{FRIGATE_UI}/review",
+        "frigate_settings_zones": f"{FRIGATE_UI}/settings",
     }
 
 
@@ -74,10 +97,12 @@ def today(
 ) -> dict:
     events = get_events(parse_date(report_date), camera=camera)
     summary = summarize_day(events)
+    summary["trends"] = get_trends(parse_date(report_date))
     return {
         "date": (report_date or datetime.now().astimezone().date().isoformat()),
         "camera": camera,
         "summary": summary,
+        "frigate_live": f"{FRIGATE_UI}/{camera}",
     }
 
 
@@ -89,7 +114,7 @@ def events(
     limit: int = Query(500, le=1000),
 ) -> dict:
     parsed = parse_date(report_date)
-    items = get_events(parsed, camera=camera, event_type=event_type, limit=limit)
+    items = with_media(get_events(parsed, camera=camera, event_type=event_type, limit=limit))
     return {"date": parsed.isoformat(), "camera": camera, "events": items}
 
 
@@ -99,8 +124,56 @@ def content_top10(
     camera: str = Query("dogs1"),
 ) -> dict:
     items = get_events(parse_date(report_date), camera=camera)
-    ranked = sorted(items, key=lambda e: (-e.get("content_score", 0), -e.get("novelty_score", 0)))
-    return {"clips": ranked[:10]}
+    analyses = {a["event_id"]: a for a in get_clip_analyses(parse_date(report_date))}
+
+    def score(event: dict) -> tuple:
+        boost = analyses.get(event["id"], {}).get("content_score_boost", 0)
+        return (-(event.get("content_score", 0) + boost), -event.get("novelty_score", 0))
+
+    ranked = sorted(items, key=score)[:10]
+    return {"clips": with_media(ranked)}
+
+
+@app.get("/api/content/library")
+def content_library(limit: int = Query(100, le=500)) -> dict:
+    return {"items": with_media(get_content_library(limit=limit))}
+
+
+@app.get("/api/trends")
+def trends(
+    report_date: str | None = Query(None, alias="date"),
+    days: int = Query(7, le=30),
+) -> dict:
+    return get_trends(parse_date(report_date), days=days)
+
+
+@app.get("/api/exports")
+def exports(report_date: str | None = Query(None, alias="date")) -> dict:
+    parsed = parse_date(report_date)
+    day_dir = EXPORTS_DIR / parsed.isoformat()
+    if not day_dir.exists():
+        return {"date": parsed.isoformat(), "files": []}
+    files = [
+        {
+            "name": path.name,
+            "path": str(path.relative_to(PROJECT_ROOT)),
+            "size_bytes": path.stat().st_size,
+        }
+        for path in sorted(day_dir.iterdir())
+        if path.is_file()
+    ]
+    return {"date": parsed.isoformat(), "files": files}
+
+
+@app.get("/api/recording")
+def recording(
+    camera: str = Query("dogs1"),
+    timestamp: float = Query(..., description="Unix timestamp"),
+) -> dict:
+    segment = find_recording_segment(camera, timestamp)
+    if not segment:
+        raise HTTPException(status_code=404, detail="No recording segment for timestamp")
+    return segment
 
 
 @app.get("/api/review")
@@ -110,7 +183,12 @@ def review_queue(
 ) -> dict:
     items = get_events(parse_date(report_date), camera=camera)
     pending = [event for event in items if event.get("requires_review") and not event.get("review_status")]
-    return {"pending": pending}
+    return {"pending": with_media(pending)}
+
+
+@app.get("/api/ai/stories")
+def ai_stories(report_date: str | None = Query(None, alias="date")) -> dict:
+    return {"analyses": get_clip_analyses(parse_date(report_date))}
 
 
 @app.post("/api/review/{event_id}")

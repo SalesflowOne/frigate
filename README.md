@@ -85,14 +85,26 @@ FRIGATE_API_TOKEN=
 | `event-engine/` | Behavioral inference engine |
 | `kennel/` | Dashboard API + UI |
 | `chief-of-staff/` | Daily reports + delivery |
-| `scripts/nightly_pipeline.py` | Automated nightly run |
+| `content-engine/` | Gemini analysis + highlight export |
+| `scripts/nightly_pipeline.py` | Automated nightly run (engine → report → AI → export → delivery) |
+| `scripts/register_nightly_task.ps1` | Windows Task Scheduler registration |
 | `check_frigate_health.py` | Frigate `/api/stats` health check |
 | `storage/` | Recordings, clips (gitignored) |
+
+## Phase 2 commands
+
+```powershell
+py content-engine\gemini_analyzer.py --date 2026-06-22
+py content-engine\export_highlights.py --date 2026-06-22
+py scripts\nightly_pipeline.py --skip-delivery
+```
+
+Set `GEMINI_API_KEY` in `chief-of-staff/.env` for AI captions. Highlight reels require `ffmpeg` on PATH.
 
 ## Roadmap status
 
 - **Phase 1:** Event engine, scoring, reports, dashboard, health check, delivery prep ✅
-- **Phase 2:** Gemini clip analysis, auto-reels, publishing pipeline — planned
+- **Phase 2:** Gemini clip analysis, highlight exports, trends/baselines, dashboard media links ✅
 - **Phase 3:** Collar-based dog ID, story engine — planned
 - **Phase 4:** Mobile PWA, multi-camera — planned
 
